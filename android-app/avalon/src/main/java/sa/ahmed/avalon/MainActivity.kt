@@ -459,7 +459,41 @@ class MainActivity : Activity() {
         addOperationButton(testsCard, "قراءة معرّفات المعايرة (Mode 09)", false) {
             readCalibrationInfo()
         }
-        testsCard.addView(actionButton("مرجع UDS والبرمجة • معلومات فقط") {
+        if (selectedVehicle.id == "toyota-avalon-2015") {
+            val didInput = EditText(this).apply {
+                hint = "DID من 4 خانات Hex، مثال F190"
+                setHintTextColor(muted)
+                setTextColor(white)
+                textSize = 14f
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
+                filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+                background = rounded(raisedColor, 12)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
+            testsCard.addView(didInput, LinearLayout.LayoutParams(-1, dp(50)).apply {
+                topMargin = dp(10)
+            })
+            testsCard.addView(text(
+                "قراءة UDS 0x22 • يلزم التحقق من دعم DID للمركبة. لا تُرسل أوامر كتابة.",
+                11f,
+                muted
+            ))
+            addOperationButton(
+                testsCard,
+                "قراءة DID عبر ECM (7E0/7E8)",
+                false,
+                requiresCanHeader = true
+            ) {
+                val did = didInput.text.toString().trim().uppercase(Locale.US)
+                if (!Regex("[0-9A-F]{4}").matches(did)) {
+                    showResult("DID غير صالح", "أدخل أربع خانات Hex بالضبط، مثل F190.")
+                } else {
+                    readUdsDid(did)
+                }
+            }
+        }
+        testsCard.addView(actionButton("مرجع UDS والعناوين • معلومات فقط") {
             showProgrammingReference()
         })
         page.addView(testsCard)
@@ -2373,15 +2407,74 @@ class MainActivity : Activity() {
         showResult(
             "مرجع UDS والبرمجة • معلومات فقط",
             "هذا التطبيق لا يرسل أوامر جلسات أو كتابة أو برمجة ECU.\n\n" +
-                "• 0x22: قراءة DID؛ يلزم التحقق من المعرّف لكل مركبة.\n" +
+                "القراءة الآمنة المتاحة:\n" +
+                "• Mode 09: VIN (02)، CalID (04)، CVN (06)، ECU Name (0A).\n" +
+                "• UDS 0x22: قراءة DID من أربع خانات Hex؛ يلزم التحقق من دعم كل DID. " +
+                "الإيجابي 62 + DID + البيانات، والسلبي 7F 22 + NRC.\n\n" +
                 "• 0x10 و0x11: تغيير الجلسة أو إعادة تشغيل الوحدة؛ غير مفعّلين.\n" +
                 "• 0x27: مصادقة أمان خاصة بالمصنّع؛ لا تخمّن Seed/Key.\n" +
                 "• 0x2E و0x31: كتابة بيانات أو تشغيل إجراءات داخل ECU؛ غير مفعّلين.\n" +
                 "• 0x34 و0x36 و0x37: تنزيل ونقل وإنهاء ملف برمجي؛ لا تُرسل عبر ELM327.\n\n" +
+                "رموز NRC شائعة (الرد 7F 22 NRC):\n" +
+                "10 رفض عام • 11 الخدمة غير مدعومة • 12 الوظيفة الفرعية غير مدعومة • " +
+                "13 طول/صيغة غير صحيحة • 22 الشروط غير مناسبة • 31 الطلب خارج النطاق/DID " +
+                "غير مدعوم • 33 يتطلب مصادقة أمان • 78 الطلب قيد المعالجة • " +
+                "7F الخدمة غير مدعومة في الجلسة الحالية.\n\n" +
+                "عناوين CAN المذكورة للمرجع فقط (11-bit، وATSP6 غير مفروض تلقائيًا):\n" +
+                "OBD broadcast TX 7DF / استجابة المحرك RX 7E8؛ ECM TX 7E0 / RX 7E8؛\n" +
+                "TCM RX 7E9 ظاهر في سجل فقط وTX غير مؤكد؛ ABS/VSC 7B0/7B8؛ " +
+                "SRS 780/788؛ Meter 7C0/7C8؛ A/C 7C4/7CC.\n" +
+                "عناوين TCM/العداد وبقية الوحدات لم تُتحقق ميدانيًا؛ لا تستخدمها قراءة DID هنا. " +
+                "الفحص المعزز الحالي يقتصر على الطلب اليدوي لعناوينه المعروفة.\n\n" +
                 "إعادة البرمجة تتطلب أداة Toyota المعتمدة وواجهة J2534 وملفًا رسميًا مطابقًا لـ VIN " +
                 "ومصدر طاقة ثابتًا. إجراءات وعناوين الوحدات الواردة في الأرشيف لم تُرفق بمراجع " +
                 "مصنعية يمكن التحقق منها، لذلك لم تُفعّل أو تُستخدم."
         )
+    }
+
+    private fun readUdsDid(did: String) {
+        if (selectedVehicle.id != "toyota-avalon-2015") {
+            showResult("قراءة UDS DID", "هذه القراءة متاحة فقط عند اختيار ملف Avalon 2015.")
+            return
+        }
+        if (!Regex("[0-9A-F]{4}").matches(did)) {
+            showResult("DID غير صالح", "أدخل أربع خانات Hex بالضبط.")
+            return
+        }
+        runOperation("قراءة UDS DID $did", {
+            withCanTarget("7E0", "7E8") { command("22$did", 5000) }
+        }) { raw ->
+            showResult("قراءة DID $did • ECM", describeUdsDidResponse(raw, did))
+        }
+    }
+
+    private fun describeUdsDidResponse(raw: String, did: String): String {
+        val compact = raw.uppercase().filter { it in '0'..'9' || it in 'A'..'F' }
+        val positiveMarker = "62$did"
+        val positiveIndex = compact.indexOf(positiveMarker)
+        if (positiveIndex >= 0) {
+            return "رد إيجابي 0x62 لـ DID $did.\nالبيانات الخام:\n$raw\n\n" +
+                "لم تُحوّل البيانات إلى معنى؛ يلزم تعريف موثّق لهذا DID."
+        }
+
+        val negativeIndex = compact.indexOf("7F22")
+        if (negativeIndex >= 0 && compact.length >= negativeIndex + 6) {
+            val nrc = compact.substring(negativeIndex + 4, negativeIndex + 6)
+            val meaning = when (nrc) {
+                "10" -> "رفض عام من الوحدة"
+                "11" -> "الخدمة غير مدعومة"
+                "12" -> "الوظيفة الفرعية غير مدعومة"
+                "13" -> "طول الرسالة أو صيغتها غير صحيح"
+                "22" -> "شروط المركبة غير مناسبة"
+                "31" -> "الطلب خارج النطاق أو DID غير مدعوم"
+                "33" -> "يتطلب مصادقة أمان"
+                "78" -> "الطلب قيد المعالجة؛ لم ينتظر التطبيق ردًا إضافيًا"
+                "7F" -> "الخدمة غير مدعومة في الجلسة الحالية"
+                else -> "رمز NRC غير موجود في قائمة الشرح المختصرة"
+            }
+            return "رد سلبي لخدمة 0x22 • NRC 0x$nrc: $meaning\nالرد الخام:\n$raw"
+        }
+        return "لم يظهر رد إيجابي 62$did ولا رد سلبي 7F 22 قابل للتفسير.\nالرد الخام:\n$raw"
     }
 
     private fun decodeVin(raw: String): String? {
