@@ -1514,7 +1514,7 @@ class MainActivity : Activity() {
     private fun command(cmd: String, timeoutMs: Int): String {
         val command = cmd.trim().uppercase(Locale.US)
         val client = elm327Client ?: throw IOException("محول Bluetooth غير متصل.")
-        try {
+        return try {
             val exchange = client.send(command, timeoutMs)
             recordRawExchange(command, exchange.response, exchange.elapsedMs, exchange.promptReceived)
             exchange.response
