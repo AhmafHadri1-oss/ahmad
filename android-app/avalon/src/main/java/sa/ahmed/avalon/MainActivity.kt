@@ -167,6 +167,9 @@ class MainActivity : Activity() {
     private val metricTiles = mutableMapOf<String, View>()
     private val gaugeViews = mutableMapOf<String, AnalogGauge>()
     private val systemStatusViews = mutableMapOf<String, TextView>()
+    private val dtcDescriptions by lazy(LazyThreadSafetyMode.NONE) {
+        DtcDatabaseAr.load(assets)
+    }
     private val selectedMetrics = linkedSetOf(
         "rpm", "speed", "coolant", "fuelPressure", "intakeTemp", "voltage"
     )
@@ -498,6 +501,12 @@ class MainActivity : Activity() {
         page.addView(intro)
 
         val dtcCard = card()
+        dtcCard.addView(text(
+            "قاعدة محلية إرشادية للأكواد الشائعة. الشرح والأسباب لا تؤكد سبب العطل، " +
+                "وقد تختلف التفاصيل حسب السيارة؛ ارجع إلى دليل الصيانة. أعمال ABS/SRS تتطلب فنيًا مؤهلًا.",
+            11f,
+            muted
+        ))
         addOperationButton(dtcCard, "فحص الأكواد المخزنة", true, requiresCanHeader = true) {
             readCodes()
         }
@@ -2154,6 +2163,26 @@ class MainActivity : Activity() {
     }
 
     private fun dtcDescription(code: String): String {
+        val entry = dtcDescriptions[code]
+        if (entry != null) {
+            return buildString {
+                append(entry.title)
+                append("\n")
+                append(entry.category)
+                append(" • ")
+                append(entry.system)
+                append("\n\n")
+                append(entry.description)
+                append("\n\nالأعراض: ")
+                append(entry.symptoms)
+                append("\n\nالأسباب المحتملة: ")
+                append(entry.causes)
+                append("\n\nخطوات الفحص المقترحة: ")
+                append(entry.steps)
+                append("\n\nتنبيه: معلومات إرشادية وليست تشخيصًا مؤكدًا. " +
+                    "أعمال ABS/SRS تتطلب فنيًا مؤهلًا.")
+            }
+        }
         val description = when (code) {
             "P0100" -> "خلل في دائرة قياس تدفق الهواء"
             "P0047" -> "جهد منخفض بدائرة التحكم بضغط الشحن (يرتبط غالبًا بمحركات مزودة بشاحن)"
