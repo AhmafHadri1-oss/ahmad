@@ -91,6 +91,12 @@ class MainActivity : Activity() {
         val protocol: String
     )
 
+    private data class EcuScanFinding(
+        val target: KnownEcuTarget,
+        val responded: Boolean,
+        val rawResponse: String
+    )
+
     private val vehicleProfiles = listOf(
         VehicleProfile(
             "toyota-avalon-2015",
@@ -160,6 +166,7 @@ class MainActivity : Activity() {
     private val metricViews = mutableMapOf<String, TextView>()
     private val metricTiles = mutableMapOf<String, View>()
     private val gaugeViews = mutableMapOf<String, AnalogGauge>()
+    private val systemStatusViews = mutableMapOf<String, TextView>()
     private val selectedMetrics = linkedSetOf(
         "rpm", "speed", "coolant", "fuelPressure", "intakeTemp", "voltage"
     )
@@ -406,6 +413,7 @@ class MainActivity : Activity() {
     }
 
     private fun updateVehicleLabels() {
+        resetSystemStatuses()
         if (::vehicleHeader.isInitialized) {
             vehicleHeader.text =
                 "OBD2 • ${selectedVehicle.displayName} • ${selectedVehicle.market}"
@@ -448,33 +456,34 @@ class MainActivity : Activity() {
         page.addView(testsCard)
 
         val systems = card()
-        systems.addView(text("تغطية الأنظمة", 15f, white, true))
+        systems.addView(text("فحص الأنظمة", 15f, white, true))
         systems.addView(text(
-            "اكتشاف ECU يقتصر على الاستجابات الفعلية والعناوين الموثقة لهذا الملف.",
+            "لا تُعرض الوحدة على أنها مفحوصة إلا بعد استجابة فعلية. عدم الرد لا يثبت أن الوحدة غير موجودة.",
             11f,
             muted
         ))
         if (selectedVehicle.id == "toyota-avalon-2015") {
             addOperationButton(
                 systems,
-                "اكتشاف الوحدات ذات العناوين الموثقة",
+                "فحص المحرك والأنظمة ذات العناوين المتاحة",
                 false,
                 requiresCanHeader = true
             ) {
                 discoverKnownEcus()
             }
             systems.addView(text(
-                "المتاح للتحقق: ECM عبر 7E0/7E8، ABS/VSC وSRS والتكييف بالعناوين المدخلة. " +
-                    "لن يُرسل أي طلب لوحدة لا يتوفر لها عنوان موثق.",
+                "يقتصر الفحص على ECM وABS/VSC وSRS والتكييف بالعناوين الموجودة في ملف Avalon. " +
+                    "لا يتم إرسال طلبات إلى وحدات أخرى.",
                 11f,
                 muted
             ))
         }
-        systemRow(systems, "ECM • المحرك والانبعاثات", "مدعوم قياسيًا", mint)
-        systemRow(systems, "ECT • ناقل الحركة", "العنوان غير موثق", muted)
-        systemRow(systems, "ABS / VSC • الفرامل والثبات", "يتطلب تحقق استجابة", muted)
-        systemRow(systems, "SRS • الوسائد الهوائية", "يتطلب تحقق استجابة", muted)
-        systemRow(systems, "Body / A-C • البودي والمكيف", "المكيف فقط: يتطلب تحقق", muted)
+        systemRow(systems, "ECM", "ECM • المحرك والانبعاثات", "لم يتم الفحص")
+        systemRow(systems, "ECT", "ECT • ناقل الحركة", "لا يوجد عنوان موثق")
+        systemRow(systems, "ABS_VSC", "ABS / VSC • الفرامل والثبات", "لم يتم الفحص")
+        systemRow(systems, "SRS_AIRBAG", "SRS • الوسائد الهوائية", "لم يتم الفحص")
+        systemRow(systems, "AC_SYSTEM", "A/C • التكييف", "لم يتم الفحص")
+        systemRow(systems, "BCM", "BCM • هيكل السيارة", "لا يوجد عنوان موثق")
         page.addView(systems)
 
         page.addView(resultPanel())
@@ -606,6 +615,21 @@ class MainActivity : Activity() {
         vehicleProtocol = text("", 11f, muted)
         vehicle.addView(vehicleProtocol)
         page.addView(vehicle)
+
+        val ecuProgramming = card()
+        ecuProgramming.addView(text("ترميز وبرمجة ECU", 15f, white, true))
+        ecuProgramming.addView(text(
+            "هذه الوظيفة مقفلة. ELM327 مخصص للقراءة والمسح القياسي ولا يدعم برمجة آمنة. " +
+                "يتطلب العمل أداة Toyota Techstream وواجهة J2534 وملفًا مطابقًا لرقم VIN وشاحن بطارية ثابت.",
+            11f,
+            muted
+        ))
+        ecuProgramming.addView(actionButton("البرمجة غير متاحة عبر ELM327") {}.apply {
+            isEnabled = false
+            alpha = 0.5f
+        })
+        page.addView(ecuProgramming)
+
         page.addView(resultPanel())
 
         page.addView(text(
@@ -1031,7 +1055,7 @@ class MainActivity : Activity() {
         parent.addView(button)
     }
 
-    private fun systemRow(parent: LinearLayout, name: String, state: String, color: Int) {
+    private fun systemRow(parent: LinearLayout, id: String, name: String, state: String) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1039,8 +1063,36 @@ class MainActivity : Activity() {
             setPadding(0, dp(8), 0, dp(8))
         }
         row.addView(text(name, 12f, white), LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(text(state, 10f, color))
+        val stateView = text(state, 10f, muted)
+        systemStatusViews[id] = stateView
+        row.addView(stateView)
         parent.addView(row)
+    }
+
+    private fun resetSystemStatuses() {
+        if (systemStatusViews.isEmpty()) return
+        systemStatusViews["ECM"]?.apply {
+            text = "لم يتم الفحص"
+            setTextColor(muted)
+        }
+        systemStatusViews["ECT"]?.apply {
+            text = "لا يوجد عنوان موثق"
+            setTextColor(muted)
+        }
+        listOf("ABS_VSC", "SRS_AIRBAG", "AC_SYSTEM").forEach { id ->
+            systemStatusViews[id]?.apply {
+                text = if (selectedVehicle.id == "toyota-avalon-2015") {
+                    "لم يتم الفحص"
+                } else {
+                    "غير متاح لهذا الملف"
+                }
+                setTextColor(muted)
+            }
+        }
+        systemStatusViews["BCM"]?.apply {
+            text = "لا يوجد عنوان موثق"
+            setTextColor(muted)
+        }
     }
 
     private fun hasBluetoothPermission(): Boolean {
@@ -1953,11 +2005,12 @@ class MainActivity : Activity() {
             showResult("اكتشاف ECU", "لا توجد عناوين وحدات موثقة للملف المحدد.")
             return
         }
+        resetSystemStatuses()
         val targets = listOf(
             KnownEcuTarget("ECM", "وحدة المحرك", "7E0", "7E8", "0100")
         ) + ToyotaAvalon2015Targets.userProvidedAddresses
         runOperation("اكتشاف الوحدات", {
-            val findings = targets.map { target ->
+            targets.map { target ->
                 val raw = withCanTarget(target.txHeader, target.rxHeader) {
                     command(target.readCommand, 5000)
                 }
@@ -1967,16 +2020,32 @@ class MainActivity : Activity() {
                 val isEnginePid = target.id == "ECM" &&
                     ElmResponseParser.responseBytes(raw, "4100", 4) != null
                 val responded = hasExpectedHeader && (isPositiveOrNegativeUds || isEnginePid)
-                "${target.nameAr} (${target.txHeader}/${target.rxHeader}): " +
-                    "${if (responded) "استجابة ECU فعلية" else "لم يتم التحقق"}\n" +
-                    "الأمر: ${target.readCommand}\nالرد الخام: ${raw.trim().ifBlank { "بدون رد" }}"
+                EcuScanFinding(target, responded, raw)
             }
-            val notProbed =
-                "ECT/القير، EPS، BCM، Body، Smart Key، Immobilizer، TPMS، Meter، Gateway: " +
-                    "لم تُفحص؛ لا تتوفر عناوين موثقة لهذا الملف."
-            (findings + notProbed).joinToString("\n\n")
         }) { result ->
-            showResult("اكتشاف الوحدات • عناوين موثقة فقط", result)
+            result.forEach { finding ->
+                systemStatusViews[finding.target.id]?.apply {
+                    text = if (finding.responded) {
+                        "استجابة مؤكدة"
+                    } else {
+                        "لم يستجب (غير حاسم)"
+                    }
+                    setTextColor(if (finding.responded) mint else gold)
+                }
+            }
+            val report = result.joinToString("\n\n") { finding ->
+                val target = finding.target
+                "${target.nameAr} (${target.txHeader}/${target.rxHeader}): " +
+                    "${if (finding.responded) "استجابة ECU فعلية" else "لم يتم تأكيد الاستجابة"}\n" +
+                    "الأمر: ${target.readCommand}\n" +
+                    "الرد الخام: ${finding.rawResponse.trim().ifBlank { "بدون رد" }}"
+            }
+            showResult(
+                "فحص الأنظمة • العناوين المتاحة فقط",
+                "$report\n\n" +
+                    "ECT/القير وBCM وBody وSmart Key وImmobilizer وTPMS وMeter وGateway: " +
+                    "لم تُفحص لعدم توفر عناوين موثقة. عدم الرد لا يثبت غياب الوحدة."
+            )
         }
     }
 
