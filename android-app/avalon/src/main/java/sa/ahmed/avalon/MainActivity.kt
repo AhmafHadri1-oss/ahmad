@@ -456,6 +456,12 @@ class MainActivity : Activity() {
             "رقم الهيكل VIN",
             { readVin() }
         )
+        addOperationButton(testsCard, "قراءة معرّفات المعايرة (Mode 09)", false) {
+            readCalibrationInfo()
+        }
+        testsCard.addView(actionButton("مرجع UDS والبرمجة • معلومات فقط") {
+            showProgrammingReference()
+        })
         page.addView(testsCard)
 
         val systems = card()
@@ -2348,6 +2354,34 @@ class MainActivity : Activity() {
             }
             showResult("رقم الهيكل • Mode 09", detail)
         }
+    }
+
+    private fun readCalibrationInfo() {
+        runOperation("قراءة معرّفات المعايرة • Mode 09", {
+            val calibrationId = command("0904", 3500).trim().ifBlank { "بدون رد" }
+            val cvn = command("0906", 3500).trim().ifBlank { "بدون رد" }
+            val ecuName = command("090A", 3500).trim().ifBlank { "بدون رد" }
+            "معرّف المعايرة (0904):\n$calibrationId\n\n" +
+                "رقم التحقق CVN (0906):\n$cvn\n\n" +
+                "اسم وحدة التحكم (090A):\n$ecuName"
+        }) { result ->
+            showResult("معرّفات المعايرة • قراءة فقط", result)
+        }
+    }
+
+    private fun showProgrammingReference() {
+        showResult(
+            "مرجع UDS والبرمجة • معلومات فقط",
+            "هذا التطبيق لا يرسل أوامر جلسات أو كتابة أو برمجة ECU.\n\n" +
+                "• 0x22: قراءة DID؛ يلزم التحقق من المعرّف لكل مركبة.\n" +
+                "• 0x10 و0x11: تغيير الجلسة أو إعادة تشغيل الوحدة؛ غير مفعّلين.\n" +
+                "• 0x27: مصادقة أمان خاصة بالمصنّع؛ لا تخمّن Seed/Key.\n" +
+                "• 0x2E و0x31: كتابة بيانات أو تشغيل إجراءات داخل ECU؛ غير مفعّلين.\n" +
+                "• 0x34 و0x36 و0x37: تنزيل ونقل وإنهاء ملف برمجي؛ لا تُرسل عبر ELM327.\n\n" +
+                "إعادة البرمجة تتطلب أداة Toyota المعتمدة وواجهة J2534 وملفًا رسميًا مطابقًا لـ VIN " +
+                "ومصدر طاقة ثابتًا. إجراءات وعناوين الوحدات الواردة في الأرشيف لم تُرفق بمراجع " +
+                "مصنعية يمكن التحقق منها، لذلك لم تُفعّل أو تُستخدم."
+        )
     }
 
     private fun decodeVin(raw: String): String? {
